@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- The README now explains why the plugin reads the names of your notes: to suggest them after you type `[[`.
+- The toolbar is created with Obsidian's own helper, as Obsidian's plugin review asks. It works the same as before.
+
 ## 1.0.0
 
 First release.

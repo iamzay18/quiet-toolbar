@@ -67,6 +67,8 @@ Not tested yet:
 
 Quiet Toolbar works offline. It makes no network requests, collects nothing and only changes the note you are editing.
 
+When you type `[[` in the link field, it looks through the names and folders of your notes to suggest matches. Obsidian's review lists this as Vault Enumeration. It doesn't open those notes, save the list or send it anywhere.
+
 ## Problems and ideas
 
 [Open an issue](https://github.com/iamzay18/quiet-toolbar/issues) on GitHub. For a problem, include your Obsidian version, your theme and the text you selected.

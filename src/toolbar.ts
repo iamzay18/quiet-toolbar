@@ -57,8 +57,8 @@ export class Toolbar {
 		private readonly textView: () => EditorView,
 		settings: Settings,
 	) {
-		this.dom = view.dom.ownerDocument.createElement("div");
-		this.dom.className = "selection-bar";
+		// Made inside the note's editor so it belongs to the right window. CodeMirror then moves it into place.
+		this.dom = view.dom.createDiv({ cls: "selection-bar" });
 		// Obsidian shows every `aria-label` as a tooltip, which here would cover the selected text.
 		const name = this.dom.createSpan({ text: "Text formatting", attr: { id: `selection-bar-name-${++count}` } });
 		name.hidden = true;
