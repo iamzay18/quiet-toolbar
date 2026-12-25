@@ -1,5 +1,5 @@
 import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { EditorView, keymap, repositionTooltips, showTooltip, tooltips, ViewPlugin, type Rect, type Tooltip, type TooltipView } from "@codemirror/view";
+import { Direction, EditorView, keymap, repositionTooltips, showTooltip, tooltips, ViewPlugin, type Rect, type Tooltip, type TooltipView } from "@codemirror/view";
 import type { App } from "obsidian";
 import { canFormat } from "./formatting";
 import { linkHighlight } from "./link-highlight";
@@ -34,10 +34,12 @@ const HIDDEN: BarState = { busy: false, focused: false, dismissed: false, toolti
 /** The part of the pane the toolbar may use. Obsidian clips anything drawn outside a pane. */
 function paneSpace(view: EditorView): Rect {
 	const pane = view.scrollDOM.getBoundingClientRect();
+	// In a right-to-left editor the scroll bar can be on the left.
+	const left = pane.left + view.scrollDOM.clientLeft;
 	const { innerWidth, innerHeight } = view.dom.ownerDocument.defaultView ?? window;
 	return {
-		left: Math.max(pane.left, 0) + EDGE,
-		right: Math.min(pane.left + view.scrollDOM.clientWidth, innerWidth) - EDGE,
+		left: Math.max(left, 0) + EDGE,
+		right: Math.min(left + view.scrollDOM.clientWidth, innerWidth) - EDGE,
 		top: Math.max(pane.top, 0) + EDGE,
 		bottom: Math.min(pane.bottom, innerHeight) - EDGE,
 	};
@@ -64,7 +66,10 @@ function anchorFor(view: EditorView, text: EditorView, { dom, held }: Toolbar): 
 	const lines = end.top >= start.bottom ? column : { left: Math.min(start.left, end.left), right: Math.max(start.right, end.right) };
 	const left = held?.left ?? (lines.left + lines.right - width) / 2;
 	const x = Math.min(Math.max(left, space.left), Math.max(space.left, space.right - width));
-	const at = (top: number, bottom: number): Rect => ({ left: x, right: x + width, top, bottom });
+	const right = x + width;
+	// In a right-to-left editor, CodeMirror puts the toolbar's right edge at `left`.
+	const edge = view.textDirection === Direction.RTL ? Math.min(right, space.right) : x;
+	const at = (top: number, bottom: number): Rect => ({ left: edge, right, top, bottom });
 
 	const needed = height + GAP;
 	const gone = end.bottom <= space.top || start.top >= space.bottom;

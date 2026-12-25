@@ -1,10 +1,10 @@
 import type { ChangeSpec, Text } from "@codemirror/state";
-import { DEFAULT_MARKER, isPunctuation, linePrefix, parseBlock, type Mark, type ParsedBlock, type Token } from "./inline-parse";
+import { DEFAULT_MARKER, isPunctuation, linePrefix, LINK_TITLE, parseBlock, type Mark, type ParsedBlock, type Token } from "./inline-parse";
 
 export type FormatState = "on" | "off" | "mixed";
 
-/** What a line holds. Code, maths and properties are left alone; no format crosses a table cell. */
-export type LineKind = "text" | "table" | "code";
+/** What a line holds. Code (which includes maths) and properties are left alone; no format crosses a table cell. */
+export type LineKind = "text" | "table" | "code" | "properties";
 export type ReadLine = (lineFrom: number) => LineKind;
 
 interface Block {
@@ -16,6 +16,16 @@ interface Block {
 const RULE = /^[ \t]*(?:>[ \t]?)*(?:([-*_])[ \t]*(?:\1[ \t]*){2,}|[-:| \t]*\|[-:| \t]*)$/;
 const HEADING = /^[ \t]*(?:>[ \t]?)*#{1,6}[ \t]/;
 const LIST_ITEM = /^[ \t]*(?:>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+const FOOTNOTE = /^[ \t]*(?:>[ \t]?)*\[\^[^\]\n]+\]:[ \t]*/;
+/** The address that `[words][name]` links use, on a line of its own: `[name]: address "title"`. */
+const DEFINITION = new RegExp(
+	/^[ \t]*(?:>[ \t]?)*\[(?!\^)(?:\\.|[^[\]\\])+\]:[ \t]*(?:<[^>]*>|[^\s<]\S*)/.source + `(?:${LINK_TITLE.source})?[ \\t]*$`,
+);
+const CALLOUT = /^[ \t]*(?:>[ \t]?)+\[![^\]]+\]/;
+/** The name that `[[Note#^name]]` links to. It only works at the very end of a block. */
+const BLOCK_ID = /(?:^|\s)\^[A-Za-z0-9-]+[ \t]*$/;
+/** Text that starts a code or maths block, or turns the line above it into a heading. */
+const OPENS_BLOCK = /^(?:~{3}|`{3,}[^`]*$|\$\$(?!.*\$\$)|=+[ \t]*$|-+[ \t]*$)/;
 const quoteDepth = (line: string): number => /^[ \t]*(?:>[ \t]?)*/.exec(line)?.[0].replace(/[^>]/g, "").length ?? 0;
 const isBlank = (line: string): boolean => /^[ \t>]*$/.test(line);
 
@@ -32,6 +42,9 @@ function continues(previous: string, line: string): boolean {
 		HEADING.test(previous) ||
 		HEADING.test(line) ||
 		LIST_ITEM.test(line) ||
+		FOOTNOTE.test(line) ||
+		DEFINITION.test(previous) ||
+		DEFINITION.test(line) ||
 		quoteDepth(previous) !== quoteDepth(line)
 	);
 }
@@ -48,14 +61,16 @@ function blocksIn(doc: Text, from: number, to: number, read: ReadLine): Block[] 
 	for (;;) {
 		const kind = read(line.from);
 		const block: Block = { from: line.from, text: line.text, table: kind === "table" };
-		const usable = kind !== "code" && !isBlank(line.text) && !RULE.test(line.text);
+		const usable =
+			(kind === "text" || kind === "table") && !isBlank(line.text) && !RULE.test(line.text) && !DEFINITION.test(line.text);
 		while (usable && kind === "text" && line.number < doc.lines) {
 			const next = doc.line(line.number + 1);
 			if (!continues(line.text, next.text) || read(next.from) !== "text") break;
 			block.text += "\n" + next.text;
 			line = next;
 		}
-		if (usable) blocks.push(block);
+		if (!block.table) block.text = block.text.replace(BLOCK_ID, "");
+		if (usable && block.text) blocks.push(block);
 		if (line.to >= to || line.number >= doc.lines) return blocks;
 		line = doc.line(line.number + 1);
 	}
@@ -302,9 +317,18 @@ function rebuild(source: string, start: number, tokens: Token[], gaps: string[])
 	return source.slice(0, start) + tokens.map((token, i) => gaps[i] + source.slice(token.from, token.to)).join("") + gaps[tokens.length];
 }
 
+/** Whether a line of the new text would start a different kind of block, as `~~~` starts a code block. */
+function opensBlock(text: string, before: string): boolean {
+	const opens = (line = "") => RULE.test(line) || OPENS_BLOCK.test(line.slice(linePrefix(line).length));
+	const old = before.split("\n");
+	return text.split("\n").some((line, index) => opens(line) && !opens(old[index]));
+}
+
 /** Reads the new text back and checks that every character ended up with the intended formats. */
-function readsBackAs(text: string, table: boolean, wanted: Token[]): boolean {
-	const { tokens } = parseBlock(text, table);
+function readsBackAs(text: string, { block, parsed }: Target, wanted: Token[]): boolean {
+	if (opensBlock(text, block.text)) return false;
+	// Without its markers, `**1. One**` starts like a list item, but it is still the same text.
+	const { tokens } = parseBlock(text, block.table, parsed.prefixes);
 	return (
 		tokens.length === wanted.length &&
 		tokens.every((token, index) => {
@@ -316,7 +340,8 @@ function readsBackAs(text: string, table: boolean, wanted: Token[]): boolean {
 	);
 }
 
-function editBlock({ block, parsed, first, last }: Target, mark: Mark, add: boolean): ChangeSpec[] {
+function editBlock(target: Target, mark: Mark, add: boolean): ChangeSpec[] {
+	const { block, parsed, first, last } = target;
 	const { start, tokens } = parsed;
 	const wanted = cloneTokens(tokens);
 	setMark(wanted, first, last, mark, add);
@@ -324,7 +349,7 @@ function editBlock({ block, parsed, first, last }: Target, mark: Mark, add: bool
 	for (const candidate of [wanted, shrinkPastPunctuation(wanted, block.text, mark)])
 		for (const style of STYLES) {
 			const gaps = writeGaps(candidate, tokens, style);
-			if (readsBackAs(rebuild(block.text, start, candidate, gaps), block.table, candidate))
+			if (readsBackAs(rebuild(block.text, start, candidate, gaps), target, candidate))
 				return gapChanges(block, start, tokens, gaps);
 		}
 	// Leaving the text alone is better than writing markers that do not work.
@@ -345,6 +370,59 @@ function gapChanges(block: Block, start: number, tokens: Token[], gaps: string[]
 		else changes.push({ from: base + from, to: base + to, insert: gap });
 	});
 	return changes;
+}
+
+/**
+ * The range without the line breaks at its ends. Selecting a line with Shift+Down also selects the
+ * break after it, which puts the end on the next line.
+ */
+export function trimBreaks(doc: Text, from: number, to: number): { from: number; to: number } {
+	while (to > from && to === doc.lineAt(to).from) to--;
+	while (from < to && from === doc.lineAt(from).to) from++;
+	return { from, to };
+}
+
+/** Which formats would break something in the selected lines. */
+export interface Unsafe {
+	heading: boolean;
+	quote: boolean;
+	code: boolean;
+}
+
+/** Lines whose kind matters: those that can be part of a table, or of code or maths. */
+const MAYBE_SPECIAL = /[|`~$]|^[ \t>]*(?: {4}|\t)/;
+/** Lines that can be a rule, a footnote, a link definition, a callout title or a block ID. */
+const MAYBE_STRUCTURE = /^[ \t>]*[-*_[|:]|\^/;
+
+/**
+ * Obsidian's commands for these three write to every selected line, whatever it holds. A heading
+ * marker breaks a table row or a line of code, and backticks break a footnote or a block ID.
+ */
+export function unsafeFormats(doc: Text, from: number, to: number, read: ReadLine): Unsafe {
+	const first = doc.lineAt(from);
+	const last = doc.lineAt(to);
+	const unsafe: Unsafe = { heading: false, quote: false, code: false };
+	const isCode = (number: number) => number >= 1 && number <= doc.lines && read(doc.line(number).from) === "code";
+	// Quoting a whole code block is fine, but not part of one.
+	if (isCode(first.number) && isCode(first.number - 1)) unsafe.quote = true;
+	if (isCode(last.number) && isCode(last.number + 1)) unsafe.quote = true;
+	let at = first.from;
+	for (const text of doc.iterLines(first.number, last.number + 1)) {
+		const edge = at === first.from || at === last.from;
+		const kind = edge || MAYBE_SPECIAL.test(text) ? read(at) : "text";
+		if (kind === "table") unsafe.heading = unsafe.quote = true;
+		else if (kind === "code") unsafe.heading = true;
+		else if (kind === "text" && MAYBE_STRUCTURE.test(text)) {
+			const note = FOOTNOTE.exec(text)?.[0].length ?? 0;
+			const id = BLOCK_ID.exec(text)?.index ?? -1;
+			const whole = RULE.test(text) || DEFINITION.test(text);
+			if (whole || note || CALLOUT.test(text) || (id >= 0 && isBlank(text.slice(0, id)))) unsafe.heading = true;
+			if (whole || (note && from < at + note) || (id >= 0 && to > at + id)) unsafe.code = true;
+		}
+		if (unsafe.heading && unsafe.quote && unsafe.code) break;
+		at += text.length + 1;
+	}
+	return unsafe;
 }
 
 export interface BlockStates {
@@ -378,10 +456,13 @@ export interface LinkTarget {
 	/** The current address, or `[[note]]` for a note link. Empty when there is no link yet. */
 	address: string;
 	exists: boolean;
+	/** The title after the address, with the space before it. */
+	title?: string;
 	/** Inside a table, where `|` has to be written as `\|`. */
 	table: boolean;
 }
 
+const ADDRESS_AND_TITLE = new RegExp(`^[ \\t]*(<[^>]*>|\\S*?)(${LINK_TITLE.source})?[ \\t]*$`);
 const NOTE_LINK = /^\[\[([^\]|\\]+)(?:\\?\|([^\]]*))?\]\]$/;
 
 /** The link the selection touches, or the text that would become one. Null across blocks. */
@@ -404,8 +485,9 @@ export function linkTarget(doc: Text, from: number, to: number, read: ReadLine):
 		const link = { from: base + token.from, to: base + end, exists: true, table };
 		if (note?.[1]) return { ...link, label: note[2] ?? note[1], address: `[[${note[1]}]]` };
 		if (close) {
-			const address = text.slice(close.from + 2, close.to - 1).replace(/^<(.*)>$/, "$1");
-			return { ...link, label: text.slice(token.to, close.from), address };
+			const inside = text.slice(close.from + 2, close.to - 1);
+			const [, address = inside.trim(), title] = ADDRESS_AND_TITLE.exec(inside) ?? [];
+			return { ...link, label: text.slice(token.to, close.from), address: address.replace(/^<(.*)>$/, "$1"), title };
 		}
 	}
 	const range = selectedTokens(tokens, a, b);
@@ -445,9 +527,21 @@ export function hasMarkup(label: string): boolean {
 	return start > 0 || visible !== label.length || /[[\]|]/.test(label) || tokens.some(({ kind }) => kind === "atom");
 }
 
+/** Protects characters that would end a link early. */
+export function formatPath(path: string): string {
+	return /[\s()<>]/.test(path) ? `<${path.replace(/[<>]/g, encodeURIComponent)}>` : path;
+}
+
+const DOMAIN = /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#:]|$)/i;
+/** Files that Obsidian can open, and other common ones. `report.pdf` is a file, not a web address. */
+const FILE =
+	/^[^/?:#]+\.(?:md|canvas|base|pdf|avif|bmp|gif|jpe?g|png|svg|webp|flac|m4a|mp3|ogg|wav|webm|3gp|mkv|mov|mp4|ogv|csv|docx?|epub|html?|json|pptx?|txt|xlsx?|zip)(?:#.*)?$/i;
+
+/** Whether an address names a file, going by its extension. */
+export const isFileName = (address: string): boolean => FILE.test(address);
+
 /** Adds `https://` to bare domains and protects characters that would end the link early. */
 export function formatUrl(input: string): string {
 	const url = input.trim();
-	const full = /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#:]|$)/i.test(url) && !/\.md$/i.test(url) ? `https://${url}` : url;
-	return /[\s()<>]/.test(full) ? `<${full.replace(/[<>]/g, encodeURIComponent)}>` : full;
+	return formatPath(DOMAIN.test(url) && !isFileName(url) ? `https://${url}` : url);
 }

@@ -74,6 +74,10 @@ for (const [word, where] of [["the garden", "first line"], ["second line", "midd
     check(`${id}: the toolbar stays clear of the text, ${where}`, !over);
   }
 }
+for (const id of ["bold", "italic"]) {
+  await openNote(page, "Act", "Above\n\n| one | two |\n| --- | --- |\n| first | d |\n\nBelow"); await page.locator(".table-cell-wrapper", { hasText: /^first$/ }).dblclick(); await frames(page, 8); const b = await btn(id).boundingBox(); await page.mouse.move(b.x + 15, b.y + 15); const got = [];
+  for (let i = 0; i < 2; i++) { await page.mouse.down(); await page.mouse.up(); await frames(page, 6); got.push((await doc()).split("\n")[4].split("|")[1].trim()); } check(`${id} twice in one spot, table cell`, /^\*+first\*+$/.test(got[0]) && got[1] === "first", got);
+}
 {
   const at = async () => { const b = await bar.boundingBox(); return [Math.round(b.x), Math.round(b.y)]; }, same = (a, b) => a.join() === b.join();
   await openNote(page, "Act", ONCE + "\n\nMore.".repeat(60)); await pick("second line"); const usual = await at(); await btn("heading").click(); await frames(page, 4); const held = await at(); check("a click leaves the toolbar in place", same(usual, held), [usual, held]);

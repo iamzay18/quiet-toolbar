@@ -38,6 +38,8 @@ export interface Token {
 export interface ParsedBlock {
 	/** Where inline content starts, after any list, quote or heading prefix. */
 	start: number;
+	/** The length of each line's prefix. */
+	prefixes: number[];
 	tokens: Token[];
 }
 
@@ -49,9 +51,9 @@ export const DEFAULT_MARKER: Record<Mark, string> = {
 };
 
 const LINE_PREFIX =
-	/^[ \t]*(?:>[ \t]?)*(?:\[![^\]\n]+\][+-]?[ \t]*)?[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?)?(?:#{1,6}[ \t]+)?/;
+	/^[ \t]*(?:>[ \t]?)*(?:\[![^\]\n]+\][+-]?[ \t]*|\[\^[^\]\n]+\]:[ \t]*)?[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?)?(?:#{1,6}[ \t]+)?/;
 
-/** The part of a line before its inline content, such as `> `, `- [ ] ` or `## `. */
+/** The part of a line before its inline content, such as `> `, `- [ ] `, `## ` or `[^1]: `. */
 export function linePrefix(line: string): string {
 	return LINE_PREFIX.exec(line)?.[0] ?? "";
 }
@@ -69,7 +71,16 @@ const ATOMS = [
 	/https?:\/\/(?:(?!\*|==|~~)[^\s<>()[\]])+/y,
 ];
 
-const LINK = /\[((?:\\.|[^[\]\\\n])*)\]\((?:<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)/y;
+/** The title after a link's address, as in `[words](address "title")`. */
+export const LINK_TITLE = /[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^()\\\n])*\))/;
+
+const LINK_LABEL = /\[((?:\\.|[^[\]\\\n])*)\]/;
+/** First with a proper address and title, then with anything between the brackets. */
+const LINK_ADDRESS = [/[ \t]*(?:<[^>\n]*>|(?:[^\s()]|\([^\s()]*\))*)/, /(?:[^()\n]|\([^()\n]*\))*/] as const;
+const LINK = new RegExp(
+	`${LINK_LABEL.source}\\((?:${LINK_ADDRESS[0].source}(?:${LINK_TITLE.source})?[ \\t]*|${LINK_ADDRESS[1].source})\\)`,
+	"y",
+);
 const DELIMITER = /\*+|_+|~~|==/y;
 
 const PUNCTUATION = /[\p{P}\p{S}]/u;
@@ -181,9 +192,18 @@ function pairDelimiters(delimiters: Delimiter[], firstIndex: number, spans: Span
 	}
 }
 
-/** Parses one block. `text` holds whole lines, joined with `\n`. In a table, `|` ends a cell. */
-export function parseBlock(text: string, isTable = false): ParsedBlock {
-	const start = linePrefix(text).length;
+/**
+ * Parses one block. `text` holds whole lines, joined with `\n`. In a table, `|` ends a cell.
+ * `known` gives the prefix lengths when the caller has them, so content is not taken for a prefix.
+ */
+export function parseBlock(text: string, isTable = false, known?: readonly number[]): ParsedBlock {
+	const prefixes: number[] = [];
+	const prefixOf = (line: string): number => {
+		const length = known?.[prefixes.length] ?? linePrefix(line).length;
+		prefixes.push(length);
+		return length;
+	};
+	const start = prefixOf(text);
 	const tokens: Token[] = [];
 	const delimiters: Delimiter[] = [];
 	const spans: Span[] = [];
@@ -212,7 +232,7 @@ export function parseBlock(text: string, isTable = false): ParsedBlock {
 		if (char === "\n") {
 			const next = text.indexOf("\n", at + 1);
 			const line = text.slice(at + 1, next < 0 ? text.length : next);
-			const end = at + 1 + linePrefix(line).length;
+			const end = at + 1 + prefixOf(line);
 			push("break", at, end);
 			at = end;
 			continue;
@@ -268,7 +288,7 @@ export function parseBlock(text: string, isTable = false): ParsedBlock {
 			if (token && !token.marks.has(span.mark)) token.marks.set(span.mark, span.marker);
 		}
 
-	return { start, tokens: withLiterals(tokens, delimiters) };
+	return { start, prefixes, tokens: withLiterals(tokens, delimiters) };
 }
 
 /** Markers that matched nothing are ordinary characters, so they become text tokens. */

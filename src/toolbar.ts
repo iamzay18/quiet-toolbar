@@ -1,8 +1,8 @@
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { Menu, setIcon, type App, type TFile } from "obsidian";
-import { applyInline, lineReader, touchesTable } from "./formatting";
+import { applyInline, lineReader, readForEdit, unsafeInSelection } from "./formatting";
 import type { Mark } from "./inline-parse";
-import { blockStates, inlineStates, type FormatState, type LinkTarget } from "./inline-toggle";
+import { blockStates, inlineStates, trimBreaks, type FormatState, type LinkTarget, type Unsafe } from "./inline-toggle";
 import { clearHighlight, highlightSelection } from "./link-highlight";
 import { applyLink, currentLink } from "./links";
 import { NoteSuggest } from "./note-suggest";
@@ -73,7 +73,7 @@ export class Toolbar {
 			italic: () => applyInline(view, "italic"),
 			link: () => this.openLink(),
 			heading: () => this.cycleHeading(),
-			quote: () => runCommand(app, "editor:toggle-blockquote"),
+			quote: () => this.run("editor:toggle-blockquote", "quote"),
 			// Pressed by a key or a screen reader, a click has no click count.
 			more: (event) => this.openMenu(event.detail === 0),
 		};
@@ -113,7 +113,8 @@ export class Toolbar {
 
 	update(update: ViewUpdate): void {
 		if (!update.docChanged && !update.selectionSet) return;
-		if (!update.docChanged) this.held = null;
+		// Only a new selection by the user counts. A table cell sets its selection again after an edit.
+		if (update.transactions.some((transaction) => transaction.isUserEvent("select"))) this.held = null;
 		if (this.link && update.docChanged) {
 			// The note can change while the field is open, for example through sync.
 			const { target } = this.link;
@@ -123,21 +124,21 @@ export class Toolbar {
 		this.refresh();
 	}
 
-	private refresh(): void {
+	private refresh(read = lineReader(this.view.state)): void {
 		const { state } = this.view;
-		const { from, to } = state.selection.main;
+		const { from, to } = trimBreaks(state.doc, state.selection.main.from, state.selection.main.to);
 		const end = Math.min(to, from + STATE_LIMIT);
-		this.marks = inlineStates(state.doc, from, end, lineReader(state));
+		this.marks = inlineStates(state.doc, from, end, read);
 		const { heading, quote } = blockStates(state.doc, from, end);
 		this.heading = heading;
 		const link = currentLink(state);
-		const inTable = touchesTable(state);
+		const unsafe = unsafeInSelection(state, read);
 
 		this.set("bold", this.marks.bold);
 		this.set("italic", this.marks.italic);
 		this.set("link", link?.exists ? "on" : "off", !link, link?.exists ? "Edit link" : "Link");
-		this.set("heading", heading === null ? "mixed" : heading ? "on" : "off", inTable, heading ? `Heading ${heading}` : "Heading");
-		this.set("quote", quote, inTable);
+		this.set("heading", heading === null ? "mixed" : heading ? "on" : "off", unsafe.heading, heading ? `Heading ${heading}` : "Heading");
+		this.set("quote", quote, unsafe.quote);
 	}
 
 	private addButton(parent: HTMLElement, id: ButtonId, run: (event: MouseEvent) => void): void {
@@ -199,10 +200,27 @@ export class Toolbar {
 		return this.bar.ownerDocument.defaultView?.getComputedStyle(this.bar).direction === "rtl";
 	}
 
+	/** Runs one of Obsidian's commands, unless it would break something in the selection. */
+	private run(command: string, format?: keyof Unsafe): void {
+		const { state } = this.view;
+		if (format) {
+			const read = readForEdit(state);
+			if (!read) return;
+			// The buttons can be wrong about the unread end of a very long note, so check again and show it.
+			if (unsafeInSelection(state, read)[format]) return this.refresh(read);
+		}
+		// These commands would also change the next line when only the break before it is selected.
+		const { main } = state.selection;
+		const { from, to } = trimBreaks(state.doc, main.from, main.to);
+		if (from !== main.from || to !== main.to)
+			this.view.dispatch({ selection: main.anchor === main.from ? { anchor: from, head: to } : { anchor: to, head: from } });
+		runCommand(this.app, command);
+	}
+
 	/** H2, then H3, then plain text, as in Medium. */
 	private cycleHeading(): void {
 		const next = this.heading === 2 ? 3 : this.heading === 3 ? 0 : 2;
-		runCommand(this.app, `editor:set-heading-${next}`);
+		this.run(`editor:set-heading-${next}`, "heading");
 	}
 
 	private openMenu(native: boolean): void {
@@ -214,13 +232,17 @@ export class Toolbar {
 		if (native) menu.setUseNativeMenu(true);
 		// Shows the button as open, as Obsidian's own buttons do.
 		menu.setParentElement(more);
-		const add = (title: string, icon: string, run: () => void, state: FormatState = "off") =>
-			menu.addItem((item) => item.setTitle(title).setIcon(icon).setChecked(state === "on").onClick(run));
+		const add = (title: string, icon: string, run: () => void, state: FormatState = "off", disabled = false) =>
+			menu.addItem((item) =>
+				item.setTitle(title).setIcon(icon).setChecked(state === "on").setDisabled(disabled).onClick(run),
+			);
+		const { state } = this.view;
+		const noCode = unsafeInSelection(state, lineReader(state)).code;
 		add("Strikethrough", "strikethrough", () => applyInline(this.view, "strike"), this.marks.strike);
 		add("Highlight", "highlighter", () => applyInline(this.view, "highlight"), this.marks.highlight);
-		add("Inline code", "code", () => runCommand(this.app, "editor:toggle-code"));
+		add("Inline code", "code", () => this.run("editor:toggle-code", "code"), "off", noCode);
 		menu.addSeparator();
-		add("Clear formatting", "eraser", () => runCommand(this.app, "editor:clear-formatting"));
+		add("Clear formatting", "eraser", () => this.run("editor:clear-formatting"));
 		const { left, bottom } = more.getBoundingClientRect();
 		more.setAttribute("aria-expanded", "true");
 		menu.onHide(() => more.setAttribute("aria-expanded", "false"));

@@ -1,6 +1,6 @@
 import { ChangeSet, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { blockStates, formatUrl, hasMarkup, inlineStates, linkTarget, toggleInline } from "../src/inline-toggle";
+import { blockStates, formatPath, formatUrl, hasMarkup, inlineStates, linkTarget, toggleInline, trimBreaks, unsafeFormats, type LineKind } from "../src/inline-toggle";
 import { parseBlock, type Mark } from "../src/inline-parse";
 import { CASES } from "./cases.mjs";
 
@@ -133,6 +133,114 @@ describe("harder text", () => {
 	});
 });
 
+describe("structure at the edges of a line", () => {
+	const all = ["bold", "italic", "strike", "highlight"] as const;
+	const marker = { bold: "**", italic: "*", strike: "~~", highlight: "==" };
+	const samples: [string, string, string][] = [
+		["a block ID", "⟦text here ^abc-123⟧", "@text here@ ^abc-123"],
+		["a block ID after a list item", "⟦- one ^a\n- two ^b⟧", "- @one@ ^a\n- @two@ ^b"],
+		["a block ID on its own line", "⟦text here\n^abc123⟧", "@text here@\n^abc123"],
+		["a block ID in a quote", "⟦> text ^abc⟧", "> @text@ ^abc"],
+		["a footnote", "⟦[^1]: note text⟧", "[^1]: @note text@"],
+		["a footnote right after a paragraph", "⟦text\n[^1]: note⟧", "@text@\n[^1]: @note@"],
+		["a footnote mark in a sentence", "⟦see[^1] here⟧", "@see[^1] here@"],
+	];
+	for (const [name, before, after] of samples)
+		for (const mark of all)
+			it(`${mark} leaves ${name} working`, () => {
+				const once = toggle(read(before), mark);
+				expect(once.text).toBe(after.replaceAll("@", marker[mark]));
+				expect(toggle(once, mark).text).toBe(read(before).text);
+			});
+
+	for (const line of ["[name]: https://a.b", '[name]: <https://a.b> "A title"', "> [name]: Note.md"])
+		it(`leaves a link definition alone: ${line}`, () => {
+			expect(toggle(read(`⟦${line}⟧`), "bold").text).toBe(line);
+			expect(toggle(read(`⟦a\n\n${line}\n\nb⟧`), "bold").text).toBe(`**a**\n\n${line}\n\n**b**`);
+		});
+	it("does not take a sentence for a link definition", () => {
+		expect(toggle(read("⟦[Note]: this is text⟧"), "bold").text).toBe("**[Note]: this is text**");
+	});
+
+	for (const text of ["1. Intro", "1) Intro", "- a", "+ a", "- [ ] a", "# Title", "> a"])
+		for (const mark of all)
+			it(`${mark} comes off text that looks like the start of a block: ${text}`, () => {
+				const m = marker[mark];
+				expect(toggle(read(`⟦${m}${text}${m}⟧`), mark).text).toBe(text);
+				expect(toggle(read(`one\n⟦${m}${text}${m}⟧`), mark).text).toBe(`one\n${text}`);
+			});
+
+	const unsafe: [Mark, string][] = [
+		["strike", "⟦~a⟧"],
+		["strike", "one\n⟦~a⟧"],
+		["strike", "- ⟦~a⟧"],
+		["bold", "⟦**~~~**⟧"],
+		["bold", "⟦**```**⟧"],
+		["bold", "⟦**$$**⟧"],
+		["bold", "one\n⟦**---**⟧"],
+		["highlight", "one\n⟦=⟧"],
+	];
+	for (const [mark, sample] of unsafe)
+		it(`${mark} does nothing when the result would be another kind of block: ${JSON.stringify(sample)}`, () => {
+			expect(toggle(read(sample), mark).text).toBe(read(sample).text);
+		});
+	it("still strikes text with a tilde elsewhere", () => {
+		expect(toggle(read("about ⟦~5 days⟧"), "strike").text).toBe("about ~~~5 days~~");
+	});
+});
+
+describe("formats that would break the selected lines", () => {
+	const kinds = (text: string): LineKind[] => {
+		let fence = false;
+		return text.split("\n").map((line) => {
+			const edge = line.startsWith("```");
+			if (edge) fence = !fence;
+			return edge || fence ? "code" : line.startsWith("|") ? "table" : "text";
+		});
+	};
+	const unsafe = (marked: string) => {
+		const { text, from, to } = read(marked);
+		const doc = Text.of(text.split("\n"));
+		const kind = kinds(text);
+		const { heading, quote, code } = unsafeFormats(doc, from, to, (at) => kind[doc.lineAt(at).number - 1] ?? "text");
+		return [heading && "heading", quote && "quote", code && "code"].filter(Boolean).join(" ");
+	};
+	const table = "| a | b |\n| --- | --- |\n| c | d |";
+	const cases: [string, string, string][] = [
+		["ordinary text", "⟦one\n\n- two\n\n> three⟧", ""],
+		["a table in the middle", `⟦one\n\n${table}\n\ntwo⟧`, "heading quote"],
+		["a table at the start", `| ⟦a | b |\n| --- | --- |\n| c | d |\n\ntwo⟧`, "heading quote"],
+		["a table next to the selection", `⟦one⟧\n\n${table}`, ""],
+		["a bar in a sentence", "⟦this | that⟧", ""],
+		["a whole code block in the middle", "⟦one\n\n```\nx\n```\n\ntwo⟧", "heading"],
+		["part of a code block", "⟦one\n\n```\nx⟧\ny\n```", "heading quote"],
+		["a rule", "⟦one\n\n---\n\ntwo⟧", "heading code"],
+		["a whole footnote", "⟦[^1]: note⟧", "heading code"],
+		["words in a footnote", "[^1]: ⟦note⟧", "heading"],
+		["a link definition", "⟦[name]: https://a.b⟧", "heading code"],
+		["a callout title", "> [!note] ⟦Title⟧", "heading"],
+		["a line with a block ID", "⟦text ^abc⟧", "code"],
+		["words before a block ID", "⟦text⟧ ^abc", ""],
+		["a block ID on its own line", "⟦text\n^abc⟧", "heading code"],
+	];
+	for (const [name, marked, wanted] of cases) it(name, () => expect(unsafe(marked)).toBe(wanted));
+});
+
+describe("a selection that ends with a line break", () => {
+	const trim = (marked: string) => {
+		const { text, from, to } = read(marked);
+		const range = trimBreaks(Text.of(text.split("\n")), from, to);
+		return text.slice(range.from, range.to);
+	};
+	it("leaves out the breaks at either end", () => {
+		expect(trim("⟦one\n⟧two")).toBe("one");
+		expect(trim("⟦one\n\n⟧two")).toBe("one");
+		expect(trim("one⟦\ntwo⟧")).toBe("two");
+		expect(trim("⟦one\ntwo⟧")).toBe("one\ntwo");
+		expect(trim("⟦\n\n⟧")).toBe("");
+	});
+});
+
 describe("random Markdown", () => {
 	// A fixed seed keeps failures repeatable.
 	let seed = 42;
@@ -216,6 +324,26 @@ describe("links", () => {
 		expect(target("⟦a\n\nb⟧")).toBeNull();
 		expect(target("**wo⟦rd** x⟧")).toBeNull();
 		expect(target("⟦a [[b]]⟧")).toBeNull();
+	});
+	it("reads the title of a link apart from its address", () => {
+		for (const title of ['"T"', "'T'", "(T)", '"a \\" b"', '"with ) in it"', '"with (x) in it"'])
+			for (const address of ["https://a.b", "<my file.md>", "Note.md#Heading"]) {
+				const found = target(`x [a⟦b⟧c](${address} ${title}) y`);
+				expect(found).toMatchObject({ from: 2, label: "abc", address: address.replace(/[<>]/g, ""), title: ` ${title}` });
+				expect(found?.to).toBe(`x [abc](${address} ${title})`.length);
+			}
+		expect(target("[⟦a⟧](https://a.b)")?.title).toBeUndefined();
+		expect(target('[⟦a⟧](my "file" name.md)')).toMatchObject({ address: 'my "file" name.md' });
+	});
+	it("formats round a link whose title holds a bracket", () => {
+		expect(toggle(read('⟦[a](u "x) **y") b⟧'), "bold").text).toBe('**[a](u "x) **y") b**');
+	});
+	it("does not take a file for a web address", () => {
+		for (const file of ["report.pdf", "photo.png", "Note.md#Heading", "Plan.canvas", "Books.base", "song.mp3", "page.html"])
+			expect(formatUrl(file)).toBe(file);
+		for (const site of ["example.com", "a.b.co/x.pdf", "hackmd.io", "example.com#top", "readme.md/docs"])
+			expect(formatUrl(site)).toBe(`https://${site}`);
+		expect(formatPath("example.com/My note.md")).toBe("<example.com/My note.md>");
 	});
 	it("tidies addresses", () => {
 		expect(formatUrl(" example.com/a ")).toBe("https://example.com/a");
