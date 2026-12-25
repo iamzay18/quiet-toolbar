@@ -4,7 +4,7 @@
 
 This version fixes edits that could damage a note. When the toolbar can't be sure an edit is safe, it now leaves the text unchanged.
 
-- **Links:** opening a link and pressing Enter changes nothing. Changing the address keeps the link's title, and links to files and note headings no longer turn into web addresses.
+- **Links:** opening a link and pressing Enter changes nothing. Changing the address keeps the link's title, and links to files and note headings no longer turn into web addresses. Web pages that end in `.md`, such as a README on GitHub, now get `https://`.
 - **Heading and Quote:** they are off when the selection includes a table, or properties in Source mode. Heading is also off with code, maths, horizontal lines, footnotes, link definitions and callout titles.
 - **Long notes:** code and tables far down a long note are recognised, so formats leave them alone.
 - **Block IDs, footnotes and link definitions:** formats and inline code no longer break them.

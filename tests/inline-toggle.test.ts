@@ -182,6 +182,21 @@ describe("structure at the edges of a line", () => {
 		["highlight", "one\n⟦=⟧"],
 		["bold", "⟦**---**⟧"],
 		["bold", "⟦**[Note]: done**⟧"],
+		["bold", "- ⟦**[Note]: done**⟧"],
+		["bold", "- [ ] ⟦**[Note]: done**⟧"],
+		["bold", "> [!note] ⟦**[Note]: done**⟧"],
+		["bold", "> [!note] Title\n> ⟦**[Note]: done**⟧"],
+		["bold", "[^1]: one\n⟦**[Note]: done**⟧"],
+		["bold", "[^1]: one\n⟦[name]: https://a.b⟧"],
+		["bold", "[^1]: one\ntwo\n⟦[name]: https://a.b⟧"],
+		["bold", "[^1]: one\ntwo\n⟦**[Note]: done**⟧"],
+		["bold", "1. ⟦**---**⟧"],
+		["bold", "* ⟦**---**⟧"],
+		["bold", "⟦**-**⟧"],
+		["bold", "one\n⟦**+**⟧"],
+		["italic", "⟦_*_⟧"],
+		["bold", "⟦**#**⟧"],
+		["bold", "⟦**>**⟧"],
 	];
 	for (const [mark, sample] of unsafe)
 		it(`${mark} does nothing when the result would be another kind of block: ${JSON.stringify(sample)}`, () => {
@@ -189,7 +204,11 @@ describe("structure at the edges of a line", () => {
 		});
 	it("still works where the same text is harmless", () => {
 		expect(toggle(read("## ⟦~5 days⟧"), "strike").text).toBe("## ~~~5 days~~");
-		expect(toggle(read("⟦**-**⟧"), "bold").text).toBe("-");
+		expect(toggle(read("⟦**--**⟧"), "bold").text).toBe("--");
+		for (const before of ["Intro line\n", "- item\n", "one\ntwo\n"]) {
+			expect(toggle(read(`${before}⟦**[TODO]: fix**⟧`), "bold").text).toBe(`${before}[TODO]: fix`);
+			expect(toggle(read(`${before}⟦[TODO]: fix⟧`), "bold").text).toBe(`${before}**[TODO]: fix**`);
+		}
 		expect(toggle(read("⟦**=**⟧\n\nend"), "bold").text).toBe("=\n\nend");
 		expect(toggle(read("## ⟦**---**⟧"), "bold").text).toBe("## ---");
 	});
@@ -359,9 +378,9 @@ describe("links", () => {
 		expect(toggle(read('⟦[a](u "x) **y") b⟧'), "bold").text).toBe('**[a](u "x) **y") b**');
 	});
 	it("does not take a file for a web address", () => {
-		for (const file of ["report.pdf", "photo.png", "Note.md#Heading", "Plan.canvas", "Books.base", "song.mp3", "page.html", "v1.2/new-note.md", "v1.2/My%20plan.md#Top"])
+		for (const file of ["report.pdf", "photo.png", "Note.md#Heading", "Plan.canvas", "Books.base", "song.mp3", "page.html", "v1.2/new-note.md", "my.folder/new-note.md", "Node.js/new-note.md", "v1.2/My%20plan.md#Top"])
 			expect(formatUrl(file)).toBe(file);
-		for (const site of ["example.com", "a.b.co/x.pdf", "hackmd.io", "example.com#top", "readme.md/docs"])
+		for (const site of ["example.com", "a.b.co/x.pdf", "hackmd.io", "example.com#top", "readme.md/docs", "github.com/user/repo/blob/main/README.md", "user.github.io/a.md#top", "a.co.uk:8080/b.md"])
 			expect(formatUrl(site)).toBe(`https://${site}`);
 		expect(formatPath("example.com/My note.md")).toBe("<example.com/My note.md>");
 	});

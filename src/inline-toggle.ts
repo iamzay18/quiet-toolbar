@@ -26,6 +26,8 @@ const CALLOUT = /^[ \t]*(?:>[ \t]?)+\[![^\]]+\]/;
 const BLOCK_ID = /(?<!\S)\^[A-Za-z0-9-]+[ \t]*$/;
 /** Text that starts a code or maths block. */
 const FENCE = /^(?:~{3}|`{3,}[^`]*$|\$\$(?!.*\$\$))/;
+/** Text that is only a marker: an empty bullet or heading, or a horizontal line in a list. */
+const BARE = /^(?:-|-{3,}|[+*]|#{1,6})[ \t]*$/;
 /** Text that turns the line above it into a heading. */
 const UNDERLINE = /^(?:=+|-+)[ \t]*$/;
 const quoteDepth = (line: string): number => /^[ \t]*(?:>[ \t]?)*/.exec(line)?.[0].replace(/[^>]/g, "").length ?? 0;
@@ -45,8 +47,8 @@ function continues(previous: string, line: string): boolean {
 		HEADING.test(line) ||
 		LIST_ITEM.test(line) ||
 		FOOTNOTE.test(line) ||
+		CALLOUT.test(previous) ||
 		DEFINITION.test(previous) ||
-		DEFINITION.test(line) ||
 		quoteDepth(previous) !== quoteDepth(line)
 	);
 }
@@ -68,6 +70,8 @@ function blocksIn(doc: Text, from: number, to: number, read: ReadLine): Block[] 
 		while (usable && kind === "text" && line.number < doc.lines) {
 			const next = doc.line(line.number + 1);
 			if (!continues(line.text, next.text) || read(next.from) !== "text") break;
+			// `[name]: address` is ordinary text in the middle of a paragraph, but not in a footnote.
+			if (FOOTNOTE.test(block.text) && DEFINITION.test(next.text)) break;
 			block.text += "\n" + next.text;
 			line = next;
 		}
@@ -319,14 +323,18 @@ function rebuild(source: string, start: number, tokens: Token[], gaps: string[])
 	return source.slice(0, start) + tokens.map((token, i) => gaps[i] + source.slice(token.from, token.to)).join("") + gaps[tokens.length];
 }
 
-/** Whether a line of the new text would start a different kind of block, as `~~~` starts a code block. */
+/** Whether a line of the new text would become a different kind of block, as `~~~` starts a code block. */
 function opensBlock(text: string, before: string): boolean {
 	const opens = (line: string, index: number): boolean => {
-		// `**[Note]: done**` would vanish from Reading view. One with an address was a definition before.
-		if (RULE.test(line) || (DEFINITION.test(line) && !/[:/.#<]/.test(line.slice(line.indexOf("]:") + 2)))) return true;
+		if (RULE.test(line) || isBlank(line)) return true;
 		const prefix = linePrefix(line);
 		const rest = line.slice(prefix.length);
-		return !/#[ \t]+$/.test(prefix) && (FENCE.test(rest) || (index > 0 && UNDERLINE.test(rest)));
+		if (/#[ \t]+$/.test(prefix)) return false;
+		if (FENCE.test(rest) || BARE.test(rest)) return true;
+		if (index && UNDERLINE.test(rest)) return true;
+		if (index && !FOOTNOTE.test(text)) return false;
+		// `**[Note]: done**` would vanish from Reading view. One with an address was a definition before.
+		return DEFINITION.test(rest) && !/[:/.#<]/.test(rest.slice(rest.indexOf("]:") + 2));
 	};
 	const old = before.split("\n");
 	return text.split("\n").some((line, index) => opens(line, index) && !opens(old[index] ?? "", index));
@@ -547,8 +555,12 @@ const DOMAIN = /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#:]|$)/i;
 const FILE =
 	/^[^/?:#]+\.(?:md|canvas|base|pdf|avif|bmp|gif|jpe?g|png|svg|webp|flac|m4a|mp3|ogg|wav|webm|3gp|mkv|mov|mp4|ogv|csv|docx?|epub|html?|json|pptx?|txt|xlsx?|zip)(?:#.*)?$/i;
 
-/** Whether an address names a file, going by its extension. A note can be in a folder such as `v1.2/`. */
-export const isFileName = (address: string): boolean => FILE.test(address) || /\.md(?:#.*)?$/i.test(address);
+/** The start of a web address with a common ending, as in `github.com/user/README.md`. */
+const WEBSITE = /^[\w.-]+\.(?:com|org|net|edu|gov|io|dev|app|ai|co|me|info|blog|site|eu|uk|de|fr|nl|in|sg|au|ca)[/:]/i;
+
+/** Whether an address names a file, going by its extension. A note can be in a folder such as `my.notes/`. */
+export const isFileName = (address: string): boolean =>
+	FILE.test(address) || (/\.md(?:#.*)?$/i.test(address) && !WEBSITE.test(address));
 
 /** Adds `https://` to bare domains and protects characters that would end the link early. */
 export function formatUrl(input: string): string {

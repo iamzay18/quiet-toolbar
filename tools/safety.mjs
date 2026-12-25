@@ -25,6 +25,7 @@ await group("links", async () => {
   same("a file in a folder with a dot in its name", await link("one two", "two", "my.folder/plan.md"), "one [two](my.folder/plan.md)");
   same("a web address still gets https", await link("one two", "two", "example.com"), "one [two](https://example.com)");
   same("a note in a folder with a dot, as Markdown writes it", await link("one two", "two", "my.folder/My%20plan.md"), "one [two](my.folder/My%20plan.md)");
+  same("a web page that ends in .md", await link("one two", "two", "github.com/user/repo/blob/main/README.md"), "one [two](https://github.com/user/repo/blob/main/README.md)");
   same("a missing file in a folder, with formatted words", await link("one **a** b two", "**a** b", "[[folder/report.pdf]]"), "one [**a** b](folder/report.pdf) two");
   same("an empty field removes a link whose words end with a bracket", await link('one [foo (bar)](https://a.b "T") two', "foo (bar)", ""), "one foo (bar) two");
   same("an empty field still removes a link with a title", await link('one [x](https://a.b "T") two', "x", ""), "one x two");
@@ -60,6 +61,9 @@ await group("footnotes and names", async () => {
 });
 await group("the start of a line", async () => {
   for (const [t, id] of [["**1. Intro**", "bold"], ["*- a*", "italic"], ["**# Title**", "bold"]]) { await open(`${t}\n\nend`, t); await press(id); same(`${id} comes off ${t}`, await doc(), `${t.replaceAll("*", "")}\n\nend`); }
+  for (const t of ["**[TODO]: fix**", "- **[TODO]: fix**", "1. **---**", "**+**"]) { await open(`${t}\n\nend`, t.slice(t.indexOf("**"))); await press("bold"); same(`${t} stays, as it would vanish without bold`, await doc(), `${t}\n\nend`); }
+  await open("Intro\n**[TODO]: fix**", "**[TODO]: fix**"); await press("bold"); same("bold comes off [TODO]: in the middle of a paragraph", await doc(), "Intro\n[TODO]: fix"); await press("bold"); same("and goes back on", await doc(), "Intro\n**[TODO]: fix**");
+  await open("[^1]: one\n[name]: https://a.b\n\n[x][name][^1]", "[name]: https://a.b"); await press("bold"); same("Bold leaves a link definition after a footnote alone", await doc(), "[^1]: one\n[name]: https://a.b\n\n[x][name][^1]");
   await open("~a\n\nrest", "~a"); await more("Strikethrough"); same("Strikethrough does not start a code block", await doc(), "~a\n\nrest");
 });
 await group("a selection made with Shift+Down", async () => {
