@@ -24,6 +24,9 @@ await group("links", async () => {
   same("a file", await link("one two", "two", "report.pdf"), "one [two](report.pdf)");
   same("a file in a folder with a dot in its name", await link("one two", "two", "my.folder/plan.md"), "one [two](my.folder/plan.md)");
   same("a web address still gets https", await link("one two", "two", "example.com"), "one [two](https://example.com)");
+  same("a note in a folder with a dot, as Markdown writes it", await link("one two", "two", "my.folder/My%20plan.md"), "one [two](my.folder/My%20plan.md)");
+  same("a missing file in a folder, with formatted words", await link("one **a** b two", "**a** b", "[[folder/report.pdf]]"), "one [**a** b](folder/report.pdf) two");
+  same("an empty field removes a link whose words end with a bracket", await link('one [foo (bar)](https://a.b "T") two', "foo (bar)", ""), "one foo (bar) two");
   same("an empty field still removes a link with a title", await link('one [x](https://a.b "T") two', "x", ""), "one x two");
 });
 await group("tables and code", async () => {
@@ -36,7 +39,10 @@ await group("tables and code", async () => {
   await open(code); check("Quote is on with a whole code block", !(await off("quote"))); await press("quote"); same("Quote takes in the whole code block", await doc(), code.split("\n").map((l) => `> ${l}`).join("\n"));
   await open(code, "Above\n\n```js\nf("); check("Quote is off with part of a code block", await off("quote"));
   await open("Above\n\nBelow\n\n" + table, "Above\n\nBelow"); check("Heading is on beside a table", !(await off("heading")));
-  await open("---\ntags: a\n---\nText"); check("Heading is on with properties", !(await off("heading"))); await press("heading"); same("Heading leaves properties alone", await doc(), "---\ntags: a\n---\n## Text");
+  const props = "---\ntags: a\n---\nText", whole = async () => { await openNote(page, "Safe", props, { source: true }); await range(0, props.length); };
+  for (const [id, title] of [["heading", "Heading"], ["quote", "Quote"]]) { await open(props); await press(id); same(`${title} leaves properties alone`, await doc(), props.replace("Text", id === "quote" ? "> Text" : "## Text")); await whole(); check(`${title} is off with properties in Source mode`, await off(id)); await btn(id).evaluate((e) => e.click()); await frames(page, 4); same(`${title} leaves them alone there`, await doc(), props); }
+  await whole(); await more("Inline code"); same("Inline code leaves properties alone in Source mode", await doc(), props); await whole(); await press("bold"); same("Bold leaves properties alone in Source mode", await doc(), props.replace("Text", "**Text**"));
+  for (const [name, text] of Object.entries({ table, code, math })) { await open(text); await more("Inline code"); same(`Inline code leaves a ${name} alone`, await doc(), text.replace("Above", "`Above`").replace("Below", "`Below`")); }
   await open("---\ntags: a\n---\nText"); await press("bold"); same("Bold leaves properties alone", await doc(), "---\ntags: a\n---\n**Text**");
 });
 await group("a long note", async () => {

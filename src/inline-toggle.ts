@@ -23,9 +23,11 @@ const DEFINITION = new RegExp(
 );
 const CALLOUT = /^[ \t]*(?:>[ \t]?)+\[![^\]]+\]/;
 /** The name that `[[Note#^name]]` links to. It only works at the very end of a block. */
-const BLOCK_ID = /(?:^|\s)\^[A-Za-z0-9-]+[ \t]*$/;
-/** Text that starts a code or maths block, or turns the line above it into a heading. */
-const OPENS_BLOCK = /^(?:~{3}|`{3,}[^`]*$|\$\$(?!.*\$\$)|=+[ \t]*$|-+[ \t]*$)/;
+const BLOCK_ID = /(?<!\S)\^[A-Za-z0-9-]+[ \t]*$/;
+/** Text that starts a code or maths block. */
+const FENCE = /^(?:~{3}|`{3,}[^`]*$|\$\$(?!.*\$\$))/;
+/** Text that turns the line above it into a heading. */
+const UNDERLINE = /^(?:=+|-+)[ \t]*$/;
 const quoteDepth = (line: string): number => /^[ \t]*(?:>[ \t]?)*/.exec(line)?.[0].replace(/[^>]/g, "").length ?? 0;
 const isBlank = (line: string): boolean => /^[ \t>]*$/.test(line);
 
@@ -319,9 +321,15 @@ function rebuild(source: string, start: number, tokens: Token[], gaps: string[])
 
 /** Whether a line of the new text would start a different kind of block, as `~~~` starts a code block. */
 function opensBlock(text: string, before: string): boolean {
-	const opens = (line = "") => RULE.test(line) || OPENS_BLOCK.test(line.slice(linePrefix(line).length));
+	const opens = (line: string, index: number): boolean => {
+		// `**[Note]: done**` would vanish from Reading view. One with an address was a definition before.
+		if (RULE.test(line) || (DEFINITION.test(line) && !/[:/.#<]/.test(line.slice(line.indexOf("]:") + 2)))) return true;
+		const prefix = linePrefix(line);
+		const rest = line.slice(prefix.length);
+		return !/#[ \t]+$/.test(prefix) && (FENCE.test(rest) || (index > 0 && UNDERLINE.test(rest)));
+	};
 	const old = before.split("\n");
-	return text.split("\n").some((line, index) => opens(line) && !opens(old[index]));
+	return text.split("\n").some((line, index) => opens(line, index) && !opens(old[index] ?? "", index));
 }
 
 /** Reads the new text back and checks that every character ended up with the intended formats. */
@@ -395,8 +403,9 @@ const MAYBE_SPECIAL = /[|`~$]|^[ \t>]*(?: {4}|\t)/;
 const MAYBE_STRUCTURE = /^[ \t>]*[-*_[|:]|\^/;
 
 /**
- * Obsidian's commands for these three write to every selected line, whatever it holds. A heading
- * marker breaks a table row or a line of code, and backticks break a footnote or a block ID.
+ * Obsidian's commands for these three write to selected lines that they would break. A heading marker
+ * breaks a table row or a line of code, and backticks break a footnote or a block ID. In Source mode
+ * all three break the note's properties. Inline code does leave tables and code blocks alone.
  */
 export function unsafeFormats(doc: Text, from: number, to: number, read: ReadLine): Unsafe {
 	const first = doc.lineAt(from);
@@ -408,9 +417,10 @@ export function unsafeFormats(doc: Text, from: number, to: number, read: ReadLin
 	if (isCode(last.number) && isCode(last.number + 1)) unsafe.quote = true;
 	let at = first.from;
 	for (const text of doc.iterLines(first.number, last.number + 1)) {
-		const edge = at === first.from || at === last.from;
-		const kind = edge || MAYBE_SPECIAL.test(text) ? read(at) : "text";
-		if (kind === "table") unsafe.heading = unsafe.quote = true;
+		const maybe = at === first.from || at === last.from || MAYBE_SPECIAL.test(text) || MAYBE_STRUCTURE.test(text);
+		const kind = maybe ? read(at) : "text";
+		if (kind === "properties") unsafe.heading = unsafe.quote = unsafe.code = true;
+		else if (kind === "table") unsafe.heading = unsafe.quote = true;
 		else if (kind === "code") unsafe.heading = true;
 		else if (kind === "text" && MAYBE_STRUCTURE.test(text)) {
 			const note = FOOTNOTE.exec(text)?.[0].length ?? 0;
@@ -537,8 +547,8 @@ const DOMAIN = /^[\w-]+(\.[\w-]+)*\.[a-z]{2,}([/?#:]|$)/i;
 const FILE =
 	/^[^/?:#]+\.(?:md|canvas|base|pdf|avif|bmp|gif|jpe?g|png|svg|webp|flac|m4a|mp3|ogg|wav|webm|3gp|mkv|mov|mp4|ogv|csv|docx?|epub|html?|json|pptx?|txt|xlsx?|zip)(?:#.*)?$/i;
 
-/** Whether an address names a file, going by its extension. */
-export const isFileName = (address: string): boolean => FILE.test(address);
+/** Whether an address names a file, going by its extension. A note can be in a folder such as `v1.2/`. */
+export const isFileName = (address: string): boolean => FILE.test(address) || /\.md(?:#.*)?$/i.test(address);
 
 /** Adds `https://` to bare domains and protects characters that would end the link early. */
 export function formatUrl(input: string): string {

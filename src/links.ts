@@ -21,7 +21,12 @@ function noteLink(app: App, sourcePath: string, label: string, file: TFile, subp
 
 /** Whether an address is the path of a file in the vault, even if it looks like `example.com`. */
 function isVaultFile(app: App, sourcePath: string, address: string): boolean {
-	const path = parseLinktext(address).path;
+	let { path } = parseLinktext(address);
+	try {
+		path = decodeURI(path);
+	} catch {
+		// A lone `%` is just part of the name.
+	}
 	return !!path && !!app.metadataCache.getFirstLinkpathDest(path, sourcePath)?.path.endsWith(path);
 }
 
@@ -39,7 +44,7 @@ function writeLink(app: App, sourcePath: string, target: LinkTarget, value: stri
 	const file = app.metadataCache.getFirstLinkpathDest(path, sourcePath);
 	if (file) return noteLink(app, sourcePath, label, file, subpath);
 	// Obsidian creates a missing note when its link is opened.
-	return hasMarkup(label) ? `[${label}](${formatPath((isFileName(path) ? path : `${path}.md`) + subpath)})` : `[[${inner}|${label}]]`;
+	return hasMarkup(label) ? `[${label}](${formatPath((isFileName(path.slice(path.lastIndexOf("/") + 1)) ? path : `${path}.md`) + subpath)})` : `[[${inner}|${label}]]`;
 }
 
 /** Where the link's words sit in its Markdown: first in `[words](url)`, last in `[[note|words]]`. */
@@ -52,8 +57,8 @@ export function applyLink(app: App, view: EditorView, target: LinkTarget, value:
 	const { state } = view;
 	let link = writeLink(app, state.field(editorInfoField, false)?.file?.path ?? "", target, value);
 	if (link === null) return;
-	// `[[note]]` has no room for a title.
-	if (title && link.endsWith(")")) link = link.slice(0, -1) + title + ")";
+	// `[[note]]` has no room for a title, and a removed link needs none.
+	if (title && link !== label && link.endsWith(")")) link = link.slice(0, -1) + title + ")";
 	if (table) link = link.replace(/(?<!\\)\|/g, "\\|");
 	const before = labelIndex(state.sliceDoc(from, to), label);
 	const after = labelIndex(link, label);
