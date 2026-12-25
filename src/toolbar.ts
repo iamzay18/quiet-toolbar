@@ -82,6 +82,8 @@ export class Toolbar {
 	readonly dom: HTMLElement;
 	/** Where a click left the toolbar: from the left of the window, and from the top of the note. */
 	held: { left: number; top: number } | null = null;
+	/** True until the key or click that closes the More menu has been handled. */
+	menuOpen = false;
 	private readonly bar: HTMLElement;
 	private readonly buttons = new Map<ButtonId, HTMLButtonElement>();
 	private link: LinkField | null = null;
@@ -274,7 +276,11 @@ export class Toolbar {
 		add("Clear formatting", "eraser", actions.clear);
 		const { left, bottom } = more.getBoundingClientRect();
 		more.setAttribute("aria-expanded", "true");
-		menu.onHide(() => more.setAttribute("aria-expanded", "false"));
+		this.menuOpen = true;
+		menu.onHide(() => {
+			more.setAttribute("aria-expanded", "false");
+			window.setTimeout(() => (this.menuOpen = false));
+		});
 		menu.showAtPosition({ x: left, y: bottom + 4 }, this.dom.ownerDocument);
 	}
 

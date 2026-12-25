@@ -15,6 +15,7 @@ This version fixes edits that could damage a note. When the toolbar can't be sur
 - **After a click:** the toolbar stays where it is, so you can press the same button again.
 - **Memory:** a note whose More menu was used no longer stays in memory after you close it.
 - **More:** the button looks pressed while its menu is open.
+- **Esc:** if you opened More with the mouse, it closes only the menu. Press it again to hide the toolbar.
 
 ## 1.0.1
 

@@ -88,6 +88,13 @@ for (const id of ["bold", "italic"]) {
   await page.locator(".menu .menu-item").nth(1).hover(); await frames(page, 4); const open = await fill(); check("More looks open while its menu is", open !== closed && open === hovered, [closed, hovered, open]);
   await page.keyboard.press("Escape"); await frames(page);
 }
+// Escape closes one thing at a time
+for (const cell of [false, true]) {
+  const where = cell ? "table cell" : "text", menus = () => page.locator(".menu").count();
+  await openNote(page, "Act", "alpha beta gamma\n\n| one | two |\n| --- | --- |\n| first | d |\n\nend"); if (cell) { await page.locator(".table-cell-wrapper", { hasText: /^first$/ }).dblclick(); await frames(page, 8); } else await pick("beta");
+  await btn("more").click(); await frames(page); check(`${where}: the menu opens`, (await menus()) === 1); await page.keyboard.press("Escape"); await frames(page, 4); check(`${where}: Escape closes only the menu`, (await menus()) === 0 && (await shown()));
+  await page.keyboard.press("Escape"); await frames(page, 4); check(`${where}: a second Escape hides the toolbar`, !(await shown()));
+}
 // Unload
 await openNote(page, "Act", "alpha beta gamma"); await pick("beta"); await page.evaluate((id) => app.plugins.disablePlugin(id), PLUGIN); await frames(page);
 check("unloading removes the toolbar", (await bar.count()) === 0); check("unloading removes the command", await page.evaluate((id) => !app.commands.commands[`${id}:focus`], PLUGIN)); await pick("gamma"); check("nothing appears after unloading", (await bar.count()) === 0);

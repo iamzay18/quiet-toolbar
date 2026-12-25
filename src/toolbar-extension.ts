@@ -255,6 +255,8 @@ export function toolbarExtension(app: App, settings: () => Settings): ToolbarExt
 					run: (view) => {
 						const shown = outerEditor(view) ?? view;
 						if (!isShown(shown)) return false;
+						// The note has focus while a menu opened with the mouse is showing. Close only the menu.
+						if (toolbars.get(shown)?.menuOpen) return true;
 						shown.dispatch({ effects: setDismissed.of(true) });
 						// Vim needs Escape itself, to leave visual mode. Otherwise keep the selection.
 						return !view.scrollDOM.classList.contains("cm-vimMode");
