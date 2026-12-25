@@ -45,6 +45,8 @@ After another build, run `OB_SLOT=4 tools/obsidian.sh install`. Use two slots to
 | `q2-commands.mjs` | What Obsidian's own commands do with nested and multi-paragraph text. 12 of its 58 cases fail, which is why the plugin has its own |
 | `q2-toolbar.mjs` | The same cases through the toolbar, in both editing modes |
 | `interactions.mjs` | Buttons, link field, keyboard, undo, Vim, unloading |
+| `safety.mjs` | Edits that could damage a note: links, tables, code, properties, footnotes, block IDs, long notes |
+| `rtl.mjs` | Right-to-left text: position, repeated clicks, pop-outs, table cells |
 | `features.mjs` | Table cells, note links, settings, the More menu, pop-outs |
 | `access.mjs` | Screen reader names and states, contrast modes, reduced motion, Chinese, Japanese and Korean input |
 | `themes.mjs <theme folders>` | Size, contrast and link field under community themes |

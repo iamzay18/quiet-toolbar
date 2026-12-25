@@ -16,7 +16,7 @@ Select some text in Obsidian and a small toolbar appears beside it, so you can f
 
 A tinted button means the format is on. A line under the icon means only part of the selection has it.
 
-It works in Live Preview and Source mode, inside table cells and in pop-out windows. Heading and Quote are off inside tables, where they would break the table.
+It works in Live Preview and Source mode, inside table cells and in pop-out windows. Heading and Quote are off when the selection includes a table, which they would break. Heading is also off with code, maths, horizontal lines, footnotes, link definitions and callout titles.
 
 It follows your Obsidian theme, light or dark.
 
@@ -38,7 +38,7 @@ Run the **Focus toolbar** command, or give it a hotkey in **Settings → Hotkeys
 
 Quiet Toolbar needs the Obsidian desktop app, version 1.16.2 or later. It doesn't work on phones or tablets.
 
-Once it's listed in Obsidian, open **Settings → Community plugins → Browse**, search for Quiet Toolbar, then install it and turn it on.
+Open **Settings → Community plugins → Browse**, search for Quiet Toolbar, then install it and turn it on.
 
 To install it by hand:
 
@@ -53,6 +53,8 @@ Each button has a switch in **Settings → Quiet Toolbar**. All six are on to be
 ## Known limits
 
 - It doesn't appear in Reading view, code blocks or properties.
+- If an edit could damage your note, the toolbar leaves the text unchanged. In a very long selection, it may ask you to select less.
+- Clear formatting is Obsidian's own command. It also removes list bullets, footnote marks and the marks around a code block.
 - Note suggestions search note names and folders, not aliases.
 - **Editing Toolbar:** its "following" mode also opens at the selection, so the two toolbars overlap. Its top and fixed modes work beside this one.
 - **Screen readers:** open More with the keyboard or your screen reader's own press command. If you click it with the mouse while Obsidian's Native menus setting is off, the items aren't announced.
