@@ -61,6 +61,29 @@ await btn("bold").click(); await frames(page); check("applies to the active pane
 await page.evaluate(() => { app.vault.setConfig("vimMode", true); app.workspace.updateOptions(); }); await openNote(page, "Act", "alpha beta gamma"); await pick("beta");
 check("vim: shown on selection", await shown()); await page.keyboard.press("Escape"); await frames(page); check("vim: Escape leaves visual mode", !(await shown()) && (await sel()) === "" && (await doc()) === "alpha beta gamma", { sel: await sel(), vim: await page.evaluate(() => __leaves.Act.view.editor.cm.scrollDOM.className) });
 await page.evaluate(() => { app.vault.setConfig("vimMode", false); app.workspace.updateOptions(); });
+// Clicking again without moving the mouse, although the first click moved the text
+const ONCE = "Plan the garden before spring and buy seeds early.\n\nA second line with some words in it to select, long enough to wrap in this pane and carry on for a while after that point so there is more than one row.\n\nEnd.";
+for (const [word, where] of [["the garden", "first line"], ["second line", "middle"], ["while after", "wrapped line"]]) {
+  for (const [id, open, close] of [["heading", "## ", ""], ["quote", "> ", ""], ["bold", "**", "**"], ["italic", "*", "*"]]) {
+    await openNote(page, "Act", ONCE); await pick(word); const b = await btn(id).boundingBox(); await page.mouse.move(b.x + 15, b.y + 15);
+    const click = async () => { await page.mouse.down(); await page.mouse.up(); await frames(page, 4); return (await doc()).split("\n").find((l) => l.includes(word)); };
+    const plain = ONCE.split("\n").find((l) => l.includes(word)), on = close ? plain.replace(word, `${open}${word}${close}`) : open + plain, got = [await click(), await click()];
+    check(`${id} twice in one spot, ${where}`, got[0] === on && got[1] === (id === "heading" ? `### ${plain}` : plain), got.map((l) => l.slice(0, 30)));
+    if (id === "heading") { const last = await click(); check(`heading a third time, ${where}`, last === plain, last.slice(0, 30)); }
+    const over = await page.evaluate(() => { const t = document.querySelector(".selection-bar").getBoundingClientRect(), cm = __leaves.Act.view.editor.cm, a = cm.coordsAtPos(cm.state.selection.main.from, 1), z = cm.coordsAtPos(cm.state.selection.main.to, -1); return t.bottom > a.top && t.top < z.bottom; });
+    check(`${id}: the toolbar stays clear of the text, ${where}`, !over);
+  }
+}
+{
+  const at = async () => { const b = await bar.boundingBox(); return [Math.round(b.x), Math.round(b.y)]; }, same = (a, b) => a.join() === b.join();
+  await openNote(page, "Act", ONCE + "\n\nMore.".repeat(60)); await pick("second line"); const usual = await at(); await btn("heading").click(); await frames(page, 4); const held = await at(); check("a click leaves the toolbar in place", same(usual, held), [usual, held]);
+  const scroll = (by) => page.evaluate((by) => { __leaves.Act.view.editor.cm.scrollDOM.scrollTop += by; }, by);
+  await scroll(20); await frames(page, 6); const moved = await at(); check("a toolbar left in place still scrolls with the text", moved[0] === held[0] && moved[1] === held[1] - 20, [held, moved]);
+  await scroll(-20); await frames(page, 6); await page.mouse.move(5, 500); await page.keyboard.press("Shift+ArrowRight"); await frames(page, 4); const free = await at(); check("it is centred again after the pointer leaves", free[0] !== held[0], [held, free]);
+  const fill = () => btn("more").evaluate((e) => getComputedStyle(e).backgroundColor), closed = await fill(); await btn("more").click(); await frames(page); const hovered = await fill();
+  await page.locator(".menu .menu-item").nth(1).hover(); await frames(page, 4); const open = await fill(); check("More looks open while its menu is", open !== closed && open === hovered, [closed, hovered, open]);
+  await page.keyboard.press("Escape"); await frames(page);
+}
 // Unload
 await openNote(page, "Act", "alpha beta gamma"); await pick("beta"); await page.evaluate((id) => app.plugins.disablePlugin(id), PLUGIN); await frames(page);
 check("unloading removes the toolbar", (await bar.count()) === 0); check("unloading removes the command", await page.evaluate((id) => !app.commands.commands[`${id}:focus`], PLUGIN)); await pick("gamma"); check("nothing appears after unloading", (await bar.count()) === 0);

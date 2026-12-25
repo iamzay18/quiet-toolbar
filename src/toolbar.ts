@@ -41,6 +41,8 @@ interface LinkField {
 /** The toolbar's DOM and behaviour. One exists per editor, only while the toolbar is visible. */
 export class Toolbar {
 	readonly dom: HTMLElement;
+	/** Where a click left the toolbar: from the left of the window, and from the top of the note. */
+	held: { left: number; top: number } | null = null;
 	private readonly bar: HTMLElement;
 	private readonly buttons = new Map<ButtonId, HTMLButtonElement>();
 	private link: LinkField | null = null;
@@ -88,6 +90,12 @@ export class Toolbar {
 			if (!(event.target as Element).closest("input")) event.preventDefault();
 		});
 		this.bar.addEventListener("keydown", (event) => this.moveFocus(event));
+		// Formatting can move the text. Stay put until the pointer leaves, so a second click reaches the same button.
+		this.bar.addEventListener("click", ({ detail }) => {
+			const { left, top } = this.dom.getBoundingClientRect();
+			this.held = detail ? { left, top: top + view.scrollDOM.scrollTop } : null;
+		}, true);
+		this.dom.addEventListener("mouseleave", () => (this.held = null));
 		this.refresh();
 	}
 
@@ -105,6 +113,7 @@ export class Toolbar {
 
 	update(update: ViewUpdate): void {
 		if (!update.docChanged && !update.selectionSet) return;
+		if (!update.docChanged) this.held = null;
 		if (this.link && update.docChanged) {
 			// The note can change while the field is open, for example through sync.
 			const { target } = this.link;
@@ -203,6 +212,8 @@ export class Toolbar {
 		// menu has names and ticks, so use it for keyboards and screen readers. The mouse follows the setting.
 		const menu = new Menu();
 		if (native) menu.setUseNativeMenu(true);
+		// Shows the button as open, as Obsidian's own buttons do.
+		menu.setParentElement(more);
 		const add = (title: string, icon: string, run: () => void, state: FormatState = "off") =>
 			menu.addItem((item) => item.setTitle(title).setIcon(icon).setChecked(state === "on").onClick(run));
 		add("Strikethrough", "strikethrough", () => applyInline(this.view, "strike"), this.marks.strike);

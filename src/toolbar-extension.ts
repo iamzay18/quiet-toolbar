@@ -44,11 +44,12 @@ function paneSpace(view: EditorView): Rect {
 }
 
 /**
- * Where the toolbar should point, for CodeMirror to place it above or below. `width` and `height`
- * are the toolbar's own. Runs in CodeMirror's measure phase, so reading layout here is cheap.
- * `text` is the editor with the caret: `view` itself, or a table cell inside it.
+ * Where the toolbar should point, for CodeMirror to place it above or below. Runs in CodeMirror's
+ * measure phase, so reading layout here is cheap. `text` is the editor with the caret: `view` itself, or a
+ * table cell inside it.
  */
-function anchorFor(view: EditorView, text: EditorView, width: number, height: number): Rect {
+function anchorFor(view: EditorView, text: EditorView, { dom, held }: Toolbar): Rect {
+	const { offsetWidth: width, offsetHeight: height } = dom;
 	const { from, to } = text.state.selection.main;
 	const space = paneSpace(view);
 	const column = text.contentDOM.getBoundingClientRect();
@@ -61,13 +62,20 @@ function anchorFor(view: EditorView, text: EditorView, width: number, height: nu
 	const end = text.coordsAtPos(to, -1) ?? estimate(to);
 	// Several lines: centre over the text column.
 	const lines = end.top >= start.bottom ? column : { left: Math.min(start.left, end.left), right: Math.max(start.right, end.right) };
-	const x = Math.min(Math.max((lines.left + lines.right - width) / 2, space.left), Math.max(space.left, space.right - width));
+	const left = held?.left ?? (lines.left + lines.right - width) / 2;
+	const x = Math.min(Math.max(left, space.left), Math.max(space.left, space.right - width));
 	const at = (top: number, bottom: number): Rect => ({ left: x, right: x + width, top, bottom });
 
 	const needed = height + GAP;
 	const gone = end.bottom <= space.top || start.top >= space.bottom;
 	const fitsAbove = start.top - needed >= space.top;
 	const fitsBelow = end.bottom + needed <= space.bottom;
+	if (held && fitsAbove) {
+		// Stay where the click was, unless that covers the text or leaves the toolbar far from it.
+		const top = held.top - view.scrollDOM.scrollTop;
+		const extra = start.top - needed - top;
+		if (top >= space.top && extra > 0 && extra <= height) return at(top + needed, end.bottom);
+	}
 	if (gone || fitsAbove || fitsBelow) return at(start.top, end.bottom);
 	// The selection fills the pane, so keep the toolbar at the top of the pane.
 	return at(space.top + needed, space.top + needed);
@@ -97,7 +105,7 @@ export function toolbarExtension(app: App, settings: () => Settings): ToolbarExt
 		return {
 			dom: toolbar.dom,
 			offset: { x: 0, y: GAP },
-			getCoords: () => anchorFor(view, textView(view), toolbar.dom.offsetWidth, toolbar.dom.offsetHeight),
+			getCoords: () => anchorFor(view, textView(view), toolbar),
 			update: (update) => toolbar.update(update),
 			destroy: () => {
 				toolbars.delete(view);
