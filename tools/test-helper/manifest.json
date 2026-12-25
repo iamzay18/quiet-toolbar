@@ -1,0 +1,1 @@
+{"id":"test-helper","name":"Test helper","version":"0.0.1","minAppVersion":"1.16.2","description":"Exposes CodeMirror modules to the test scripts. Throwaway vault only.","author":"-","isDesktopOnly":true}

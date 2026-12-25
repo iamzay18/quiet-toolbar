@@ -1,0 +1,147 @@
+/* CodeMirror styles every tooltip, so these selectors need to be a little more specific. */
+.cm-editor .cm-tooltip.selection-bar {
+	padding: var(--size-4-1);
+	background-color: var(--background-primary);
+	border: var(--border-width) solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	box-shadow: var(--shadow-s);
+	color: var(--text-normal);
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-tight);
+}
+
+.selection-bar-buttons,
+.selection-bar-group,
+.selection-bar-link {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-1);
+}
+
+.selection-bar-buttons[hidden] {
+	display: none;
+}
+
+.selection-bar .selection-bar-button {
+	flex: none;
+	box-sizing: border-box;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	/* The bar's radius less its padding, so the corners share a centre. */
+	border-radius: calc(var(--radius-m) - var(--size-4-1));
+	color: var(--text-normal);
+	opacity: 1;
+	position: relative;
+}
+
+/* Text formats, then line formats, then the rest. */
+.selection-bar .selection-bar-group + .selection-bar-group {
+	margin-inline-start: var(--size-4-2);
+}
+
+.selection-bar .selection-bar-button:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.selection-bar .selection-bar-button[aria-pressed="true"] {
+	background-color: var(--background-modifier-active-hover);
+	color: var(--text-accent);
+}
+
+/* Some of the selection has the format: a short line under the icon. */
+.selection-bar .selection-bar-button[aria-pressed="mixed"]::after {
+	content: "";
+	position: absolute;
+	inset-block-end: 3px;
+	inset-inline: 10px;
+	height: 2px;
+	border-radius: 1px;
+	background-color: var(--text-accent);
+	pointer-events: none;
+}
+
+.selection-bar .selection-bar-button[aria-disabled="true"] {
+	background-color: transparent;
+	color: var(--text-faint);
+	cursor: default;
+}
+
+.selection-bar .selection-bar-button:focus-visible {
+	outline: 2px solid var(--text-accent);
+	outline-offset: -2px;
+	box-shadow: none;
+}
+
+/* Room for an address, even when few buttons are turned on. */
+.selection-bar .selection-bar-link {
+	min-width: 208px;
+}
+
+/* Stands in for the selection while the link field has focus. */
+.cm-editor .selection-bar-target {
+	background-color: var(--text-selection);
+}
+
+.selection-bar .selection-bar-link input {
+	flex: 1;
+	min-width: 0;
+	height: 30px;
+	border-radius: calc(var(--radius-m) - var(--size-4-1));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.selection-bar .selection-bar-button {
+		transition-property: scale;
+		transition-duration: 100ms;
+		transition-timing-function: ease-out;
+	}
+
+	.selection-bar .selection-bar-button:not([aria-disabled="true"]):active {
+		scale: 0.97;
+	}
+
+	.cm-editor .cm-tooltip.selection-bar {
+		animation: selection-bar-in 100ms ease-out;
+	}
+
+	@keyframes selection-bar-in {
+		from {
+			opacity: 0;
+		}
+	}
+}
+
+@media (prefers-contrast: more) {
+	.cm-editor .cm-tooltip.selection-bar {
+		border-color: var(--text-muted);
+	}
+
+	.selection-bar .selection-bar-button[aria-pressed="true"] {
+		box-shadow: inset 0 0 0 1px currentColor;
+	}
+}
+
+/* The system replaces background colours here, so state has to use its own colour names. */
+@media (forced-colors: active) {
+	.selection-bar .selection-bar-button[aria-pressed="true"],
+	.cm-editor .selection-bar-target {
+		forced-color-adjust: none;
+		background-color: Highlight;
+		color: HighlightText;
+	}
+
+	.selection-bar .selection-bar-button[aria-pressed="mixed"]::after {
+		forced-color-adjust: none;
+		background-color: Highlight;
+	}
+
+	.selection-bar .selection-bar-button[aria-disabled="true"] {
+		color: GrayText;
+	}
+
+	.selection-bar .selection-bar-button:focus-visible {
+		outline-color: CanvasText;
+	}
+}

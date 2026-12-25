@@ -1,0 +1,270 @@
+import type { EditorView, ViewUpdate } from "@codemirror/view";
+import { Menu, setIcon, type App, type TFile } from "obsidian";
+import { applyInline, lineReader, touchesTable } from "./formatting";
+import type { Mark } from "./inline-parse";
+import { blockStates, inlineStates, type FormatState, type LinkTarget } from "./inline-toggle";
+import { clearHighlight, highlightSelection } from "./link-highlight";
+import { applyLink, currentLink } from "./links";
+import { NoteSuggest } from "./note-suggest";
+import { runCommand } from "./obsidian-commands";
+import { BUTTON_GROUPS, type ButtonId, type Settings } from "./settings";
+
+/** Reading every format in a very long selection is wasted work, so sample the start of it. */
+const STATE_LIMIT = 20_000;
+
+const ICONS: Record<ButtonId, [icon: string, label: string]> = {
+	bold: ["bold", "Bold"],
+	italic: ["italic", "Italic"],
+	link: ["link", "Link"],
+	heading: ["heading", "Heading"],
+	quote: ["quote", "Quote"],
+	more: ["ellipsis", "More formats"],
+};
+
+/** Makes element IDs unique, because several toolbars can exist in one window. */
+let count = 0;
+
+/** Adds an icon that screen readers skip, because the button already has a name. */
+function addIcon(button: HTMLElement, icon: string): void {
+	setIcon(button, icon);
+	button.querySelector("svg")?.setAttribute("aria-hidden", "true");
+}
+
+interface LinkField {
+	form: HTMLFormElement;
+	suggest: NoteSuggest;
+	target: LinkTarget;
+	/** The editor whose selection is highlighted meanwhile. */
+	text: EditorView;
+}
+
+/** The toolbar's DOM and behaviour. One exists per editor, only while the toolbar is visible. */
+export class Toolbar {
+	readonly dom: HTMLElement;
+	private readonly bar: HTMLElement;
+	private readonly buttons = new Map<ButtonId, HTMLButtonElement>();
+	private link: LinkField | null = null;
+	private marks: Record<Mark, FormatState> = { bold: "off", italic: "off", strike: "off", highlight: "off" };
+	private heading: number | null = 0;
+
+	/**
+	 * `view` holds the note. `textView` returns the editor with the caret, which is a smaller one
+	 * inside `view` while a table cell is being edited.
+	 */
+	constructor(
+		private readonly app: App,
+		private readonly view: EditorView,
+		private readonly textView: () => EditorView,
+		settings: Settings,
+	) {
+		this.dom = view.dom.ownerDocument.createElement("div");
+		this.dom.className = "selection-bar";
+		// Obsidian shows every `aria-label` as a tooltip, which here would cover the selected text.
+		const name = this.dom.createSpan({ text: "Text formatting", attr: { id: `selection-bar-name-${++count}` } });
+		name.hidden = true;
+		this.bar = this.dom.createDiv({
+			cls: "selection-bar-buttons",
+			attr: { role: "toolbar", "aria-labelledby": name.id },
+		});
+		const actions: Record<ButtonId, (event: MouseEvent) => void> = {
+			bold: () => applyInline(view, "bold"),
+			italic: () => applyInline(view, "italic"),
+			link: () => this.openLink(),
+			heading: () => this.cycleHeading(),
+			quote: () => runCommand(app, "editor:toggle-blockquote"),
+			// Pressed by a key or a screen reader, a click has no click count.
+			more: (event) => this.openMenu(event.detail === 0),
+		};
+		for (const group of BUTTON_GROUPS) {
+			const shown = group.filter((id) => settings[id]);
+			if (!shown.length) continue;
+			const parent = this.bar.createDiv({ cls: "selection-bar-group" });
+			for (const id of shown) this.addButton(parent, id, actions[id]);
+		}
+		this.buttons.get("more")?.setAttribute("aria-haspopup", "menu");
+
+		// Keep the caret and selection in the text when a button is clicked.
+		this.dom.addEventListener("mousedown", (event) => {
+			if (!(event.target as Element).closest("input")) event.preventDefault();
+		});
+		this.bar.addEventListener("keydown", (event) => this.moveFocus(event));
+		this.refresh();
+	}
+
+	destroy(): void {
+		const { link } = this;
+		link?.suggest.close();
+		// This can run while the editor is updating, when it does not accept another change.
+		if (link) window.setTimeout(() => clearHighlight(link.text));
+		this.dom.remove();
+	}
+
+	focus(): void {
+		this.bar.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+	}
+
+	update(update: ViewUpdate): void {
+		if (!update.docChanged && !update.selectionSet) return;
+		if (this.link && update.docChanged) {
+			// The note can change while the field is open, for example through sync.
+			const { target } = this.link;
+			target.from = update.changes.mapPos(target.from, 1);
+			target.to = Math.max(target.from, update.changes.mapPos(target.to, -1));
+		}
+		this.refresh();
+	}
+
+	private refresh(): void {
+		const { state } = this.view;
+		const { from, to } = state.selection.main;
+		const end = Math.min(to, from + STATE_LIMIT);
+		this.marks = inlineStates(state.doc, from, end, lineReader(state));
+		const { heading, quote } = blockStates(state.doc, from, end);
+		this.heading = heading;
+		const link = currentLink(state);
+		const inTable = touchesTable(state);
+
+		this.set("bold", this.marks.bold);
+		this.set("italic", this.marks.italic);
+		this.set("link", link?.exists ? "on" : "off", !link, link?.exists ? "Edit link" : "Link");
+		this.set("heading", heading === null ? "mixed" : heading ? "on" : "off", inTable, heading ? `Heading ${heading}` : "Heading");
+		this.set("quote", quote, inTable);
+	}
+
+	private addButton(parent: HTMLElement, id: ButtonId, run: (event: MouseEvent) => void): void {
+		const [icon, label] = ICONS[id];
+		const button = parent.createEl("button", {
+			cls: "selection-bar-button clickable-icon",
+			attr: {
+				type: "button",
+				"aria-label": label,
+				"data-button": id,
+				"data-tooltip-position": "top",
+				tabindex: this.buttons.size ? "-1" : "0",
+			},
+		});
+		addIcon(button, icon);
+		button.addEventListener("click", (event) => {
+			if (button.getAttribute("aria-disabled") !== "true") run(event);
+		});
+		this.buttons.set(id, button);
+	}
+
+	private set(id: ButtonId, state: FormatState, disabled = false, label = ICONS[id][1]): void {
+		const button = this.buttons.get(id);
+		if (!button) return;
+		const values = {
+			"aria-pressed": state === "on" ? "true" : state === "off" ? "false" : "mixed",
+			"aria-label": label,
+			// Stays focusable, so the arrow keys never land on nothing.
+			"aria-disabled": String(disabled),
+		};
+		for (const [name, value] of Object.entries(values))
+			if (button.getAttribute(name) !== value) button.setAttribute(name, value);
+	}
+
+	private moveFocus(event: KeyboardEvent): void {
+		const buttons = [...this.buttons.values()];
+		const index = buttons.indexOf(event.target as HTMLButtonElement);
+		const rtl = this.isRtl() ? -1 : 1;
+		const moves: Record<string, number> = {
+			ArrowRight: index + rtl,
+			ArrowLeft: index - rtl,
+			Home: 0,
+			End: buttons.length - 1,
+		};
+		const next = moves[event.key];
+		if (event.key === "Escape") this.textView().focus();
+		else if (next === undefined) return;
+		else {
+			buttons.forEach((button) => button.setAttribute("tabindex", "-1"));
+			const target = buttons[(next + buttons.length) % buttons.length];
+			target?.setAttribute("tabindex", "0");
+			target?.focus();
+		}
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
+	private isRtl(): boolean {
+		return this.bar.ownerDocument.defaultView?.getComputedStyle(this.bar).direction === "rtl";
+	}
+
+	/** H2, then H3, then plain text, as in Medium. */
+	private cycleHeading(): void {
+		const next = this.heading === 2 ? 3 : this.heading === 3 ? 0 : 2;
+		runCommand(this.app, `editor:set-heading-${next}`);
+	}
+
+	private openMenu(native: boolean): void {
+		const more = this.buttons.get("more");
+		if (!more) return;
+		// With "Native menus" off, Obsidian draws a menu that screen readers can't read. The system's own
+		// menu has names and ticks, so use it for keyboards and screen readers. The mouse follows the setting.
+		const menu = new Menu();
+		if (native) menu.setUseNativeMenu(true);
+		const add = (title: string, icon: string, run: () => void, state: FormatState = "off") =>
+			menu.addItem((item) => item.setTitle(title).setIcon(icon).setChecked(state === "on").onClick(run));
+		add("Strikethrough", "strikethrough", () => applyInline(this.view, "strike"), this.marks.strike);
+		add("Highlight", "highlighter", () => applyInline(this.view, "highlight"), this.marks.highlight);
+		add("Inline code", "code", () => runCommand(this.app, "editor:toggle-code"));
+		menu.addSeparator();
+		add("Clear formatting", "eraser", () => runCommand(this.app, "editor:clear-formatting"));
+		const { left, bottom } = more.getBoundingClientRect();
+		more.setAttribute("aria-expanded", "true");
+		menu.onHide(() => more.setAttribute("aria-expanded", "false"));
+		menu.showAtPosition({ x: left, y: bottom + 4 }, this.dom.ownerDocument);
+	}
+
+	private openLink(): void {
+		const target = currentLink(this.view.state);
+		if (!target) return;
+		// Keep the width, so the toolbar does not move when the field replaces the buttons.
+		const width = this.bar.offsetWidth;
+		const form = this.dom.createEl("form", { cls: "selection-bar-link" });
+		form.style.width = `${width}px`;
+		const input = form.createEl("input", {
+			type: "text",
+			value: target.address,
+			placeholder: "Link, or [[ for a note",
+			attr: { "aria-label": "Web address, or [[ and a note name", spellcheck: "false", autocomplete: "off" },
+		});
+		const apply = form.createEl("button", {
+			cls: "selection-bar-button clickable-icon",
+			attr: { type: "submit", "aria-label": "Apply link", "data-tooltip-position": "top" },
+		});
+		addIcon(apply, "check");
+		const submit = (value: string | TFile) => {
+			this.closeLink();
+			applyLink(this.app, this.view, target, value);
+		};
+		form.addEventListener("submit", (event) => {
+			event.preventDefault();
+			submit(input.value);
+		});
+		form.addEventListener("keydown", (event) => {
+			// While an input method is composing, Escape belongs to it.
+			if (event.key !== "Escape" || event.isComposing) return;
+			event.preventDefault();
+			event.stopPropagation();
+			this.closeLink();
+		});
+		const text = this.textView();
+		highlightSelection(text);
+		this.link = { form, suggest: new NoteSuggest(this.app, input, submit), target, text };
+		this.bar.hidden = true;
+		input.focus();
+		input.select();
+	}
+
+	private closeLink(): void {
+		if (!this.link) return;
+		const { form, suggest, text } = this.link;
+		this.link = null;
+		suggest.close();
+		form.remove();
+		this.bar.hidden = false;
+		clearHighlight(text);
+		text.focus();
+	}
+}
