@@ -13,6 +13,7 @@ This version fixes edits that could damage a note. When the toolbar can't be sur
 - **Whole lines:** selecting a line with Shift+Down no longer changes the line below it, and Link works.
 - **Right-to-left text:** the toolbar opens beside the selection and stays inside the pane.
 - **After a click:** the toolbar stays where it is, so you can press the same button again.
+- **Memory:** a note whose More menu was used no longer stays in memory after you close it.
 - **More:** the button looks pressed while its menu is open.
 
 ## 1.0.1

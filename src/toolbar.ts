@@ -2,7 +2,7 @@ import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { Menu, setIcon, type App, type TFile } from "obsidian";
 import { applyInline, lineReader, readForEdit, unsafeInSelection } from "./formatting";
 import type { Mark } from "./inline-parse";
-import { blockStates, inlineStates, trimBreaks, type FormatState, type LinkTarget, type Unsafe } from "./inline-toggle";
+import { blockStates, inlineStates, trimBreaks, type FormatState, type LinkTarget, type ReadLine, type Unsafe } from "./inline-toggle";
 import { clearHighlight, highlightSelection } from "./link-highlight";
 import { applyLink, currentLink } from "./links";
 import { NoteSuggest } from "./note-suggest";
@@ -28,6 +28,45 @@ let count = 0;
 function addIcon(button: HTMLElement, icon: string): void {
 	setIcon(button, icon);
 	button.querySelector("svg")?.setAttribute("aria-hidden", "true");
+}
+
+/**
+ * Runs one of Obsidian's commands. If it would break something in the selection, it returns what it
+ * read there instead.
+ */
+function runSafely(app: App, view: EditorView, command: string, format?: keyof Unsafe): ReadLine | null {
+	const { state } = view;
+	if (format) {
+		const read = readForEdit(state);
+		// The buttons can be wrong about the unread end of a very long note, so check again.
+		if (!read || unsafeInSelection(state, read)[format]) return read;
+	}
+	// These commands would also change the next line when only the break before it is selected.
+	const { main } = state.selection;
+	const { from, to } = trimBreaks(state.doc, main.from, main.to);
+	if (from !== main.from || to !== main.to)
+		view.dispatch({ selection: main.anchor === main.from ? { anchor: from, head: to } : { anchor: to, head: from } });
+	runCommand(app, command);
+	return null;
+}
+
+/**
+ * What the items in the More menu do. The system's own menus keep these functions in memory after
+ * they close, so they must not hold on to the toolbar or its note. Made outside the class for that.
+ */
+function menuActions(app: App, view: EditorView) {
+	const note = new WeakRef(view);
+	const act = (run: (view: EditorView) => void) => () => {
+		const open = note.deref();
+		// The note can close first, for example through sync.
+		if (open?.dom.isConnected) run(open);
+	};
+	return {
+		strike: act((view) => applyInline(view, "strike")),
+		highlight: act((view) => applyInline(view, "highlight")),
+		code: act((view) => runSafely(app, view, "editor:toggle-code", "code")),
+		clear: act((view) => runSafely(app, view, "editor:clear-formatting")),
+	};
 }
 
 interface LinkField {
@@ -200,21 +239,10 @@ export class Toolbar {
 		return this.bar.ownerDocument.defaultView?.getComputedStyle(this.bar).direction === "rtl";
 	}
 
-	/** Runs one of Obsidian's commands, unless it would break something in the selection. */
-	private run(command: string, format?: keyof Unsafe): void {
-		const { state } = this.view;
-		if (format) {
-			const read = readForEdit(state);
-			if (!read) return;
-			// The buttons can be wrong about the unread end of a very long note, so check again and show it.
-			if (unsafeInSelection(state, read)[format]) return this.refresh(read);
-		}
-		// These commands would also change the next line when only the break before it is selected.
-		const { main } = state.selection;
-		const { from, to } = trimBreaks(state.doc, main.from, main.to);
-		if (from !== main.from || to !== main.to)
-			this.view.dispatch({ selection: main.anchor === main.from ? { anchor: from, head: to } : { anchor: to, head: from } });
-		runCommand(this.app, command);
+	/** Runs one of Obsidian's commands, or shows that it is off here. */
+	private run(command: string, format: keyof Unsafe): void {
+		const read = runSafely(this.app, this.view, command, format);
+		if (read) this.refresh(read);
 	}
 
 	/** H2, then H3, then plain text, as in Medium. */
@@ -236,13 +264,14 @@ export class Toolbar {
 			menu.addItem((item) =>
 				item.setTitle(title).setIcon(icon).setChecked(state === "on").setDisabled(disabled).onClick(run),
 			);
+		const actions = menuActions(this.app, this.view);
 		const { state } = this.view;
 		const noCode = unsafeInSelection(state, lineReader(state)).code;
-		add("Strikethrough", "strikethrough", () => applyInline(this.view, "strike"), this.marks.strike);
-		add("Highlight", "highlighter", () => applyInline(this.view, "highlight"), this.marks.highlight);
-		add("Inline code", "code", () => this.run("editor:toggle-code", "code"), "off", noCode);
+		add("Strikethrough", "strikethrough", actions.strike, this.marks.strike);
+		add("Highlight", "highlighter", actions.highlight, this.marks.highlight);
+		add("Inline code", "code", actions.code, "off", noCode);
 		menu.addSeparator();
-		add("Clear formatting", "eraser", () => this.run("editor:clear-formatting"));
+		add("Clear formatting", "eraser", actions.clear);
 		const { left, bottom } = more.getBoundingClientRect();
 		more.setAttribute("aria-expanded", "true");
 		menu.onHide(() => more.setAttribute("aria-expanded", "false"));
