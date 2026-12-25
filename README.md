@@ -2,7 +2,7 @@
 
 Select some text in Obsidian and a small toolbar appears beside it, so you can format it without remembering Markdown or shortcuts. It goes away when you type or click elsewhere.
 
-![The toolbar above selected text in a note](images/toolbar.png)
+![Selecting text in a note and using the toolbar to make it a heading, bold and a quote](images/format.gif)
 
 ## What it does
 
@@ -18,11 +18,15 @@ A tinted button means the format is on. A line under the icon means only part of
 
 It works in Live Preview and Source mode, inside table cells and in pop-out windows. Heading and Quote are off inside tables, where they would break the table.
 
+It follows your Obsidian theme, light or dark.
+
+![The toolbar above selected text in dark mode](images/toolbar-dark.png)
+
 ### Link to a note
 
 Select some words, press Link and type `[[` to see your notes. Choose one with the arrow keys and press Enter. You can also type a heading, as in `[[Note#Heading]]`, or the name of a note that doesn't exist yet.
 
-![Choosing a note to link to](images/note-link.png)
+![Selecting two words, pressing Link and choosing a note from the list](images/link.gif)
 
 Enter adds the link and Esc cancels. To remove a link, empty the field and press Enter.
 

@@ -50,7 +50,7 @@ After another build, run `OB_SLOT=4 tools/obsidian.sh install`. Use two slots to
 | `themes.mjs <theme folders>` | Size, contrast and link field under community themes |
 | `beside.mjs <plugin folder>` | Running beside Editing Toolbar |
 | `perf.mjs`, `perf-check.mjs`, `leaks.mjs` | Typing and selection cost, memory |
-| `screenshots.mjs` | Makes the pictures in `images/` |
+| `screenshots.mjs`, `demo.mjs` | Make the pictures and the GIFs in `images/`. The GIFs need `ffmpeg` |
 
 ## Release a new version
 
